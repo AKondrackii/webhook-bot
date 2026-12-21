@@ -1,0 +1,91 @@
+http:
+  listen: "127.0.0.1:8080"
+  max_body_bytes: 1048576
+  max_concurrent: 16
+  read_timeout: 10s
+  delivery_timeout: 25s
+  shutdown_timeout: 40s
+
+telegram:
+  token_env: TELEGRAM_BOT_TOKEN
+  admins: [123456789] # Replace with your own numeric user ID.
+  attempt_timeout: 5s
+  max_attempts: 3
+  initial_delay: 500ms
+  max_delay: 5s
+
+log_level: INFO
+
+dedup:
+  ttl: 24h
+  max_entries: 10000
+
+sources:
+  splitter:
+    auth:
+      mode: hmac
+      header: X-Webhook-Signature
+      secret_env: SPLITTER_WEBHOOK_SECRET
+      algorithm: sha256
+      prefix: "sha256="
+      encoding: hex
+    event:
+      json_path: event
+    event_id:
+      header: X-Webhook-Splitter-Delivery
+  monitoring:
+    auth:
+      mode: token
+      header: X-Monitor-Secret
+      secret_env: MONITORING_WEBHOOK_SECRET
+    event:
+      header: X-Event-Type
+    event_id:
+      json_path: id
+
+routes:
+  - name: node-failure
+    source: splitter
+    event: node.down
+    enabled: true
+    destinations:
+      - chat_id: -1000000000001
+        topic_id: 11
+    template: |
+      🚨 Node unavailable
+      Node: {{.Payload.node.name}}
+      Reason: {{.Payload.reason}}
+      UTC: {{.Timestamp}}
+
+  - name: node-recovery
+    source: splitter
+    event: node.up
+    enabled: true
+    destinations:
+      - chat_id: -1000000000001
+        topic_id: 22
+    template: |
+      ✅ Node recovered: {{.Payload.node.name}}
+      UTC: {{.Timestamp}}
+
+  - name: monitor-alert
+    source: monitoring
+    event: alert
+    destinations:
+      - chat_id: -1000000000002
+    template: |
+      ⚠️ {{.Payload.alert.title}}
+      Severity: {{.Payload.alert.severity}}
+      {{.Payload.alert.description}}
+
+  - name: splitter-fallback
+    source: splitter
+    fallback: true
+    enabled: false
+    destinations:
+      - chat_id: -1000000000001
+        topic_id: 33
+    template: |
+      Incoming event: {{.Event}}
+      Source: {{.Source}}
+      Request: {{.RequestID}}

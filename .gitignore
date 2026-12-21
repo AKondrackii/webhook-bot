@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+config.yaml
+/webhook-bot
+/bin/

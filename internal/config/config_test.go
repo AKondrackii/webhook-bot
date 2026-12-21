@@ -1,0 +1,86 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+const validYAML = `
+telegram:
+  admins: [123]
+sources:
+  splitter:
+    auth:
+      mode: hmac
+      header: X-Webhook-Signature
+      secret_env: SIGNING_SECRET
+    event:
+      json_path: detail.event
+    event_id:
+      header: X-Webhook-Splitter-Delivery
+routes:
+  - name: fallback
+    source: splitter
+    fallback: true
+    destinations: [{chat_id: -100123}]
+  - name: up
+    source: splitter
+    event: node.up
+    destinations: [{chat_id: -100123, topic_id: 12}]
+`
+
+func fakeEnv(key string) string {
+	switch key {
+	case "TELEGRAM_BOT_TOKEN":
+		return "123:test_token"
+	case "SIGNING_SECRET":
+		return "a-test-secret"
+	default:
+		return ""
+	}
+}
+
+func TestDecodeAndRoutePriority(t *testing.T) {
+	cfg, err := Decode(strings.NewReader(validYAML), fakeEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Route("splitter", "node.up"); got == nil || got.Name != "up" || got.Destinations[0].TopicID != 12 {
+		t.Fatalf("wrong exact route: %+v", got)
+	}
+	if got := cfg.Route("splitter", "unknown"); got == nil || got.Name != "fallback" {
+		t.Fatalf("wrong fallback: %+v", got)
+	}
+	if cfg.Route("other", "node.up") != nil {
+		t.Fatal("matched other source")
+	}
+	if cfg.Sources["splitter"].Auth.Algorithm != "sha256" {
+		t.Fatal("unexpected HMAC defaults")
+	}
+}
+
+func TestInvalidConfig(t *testing.T) {
+	for name, input := range map[string]string{
+		"unknown field":   validYAML + "bad_field: true\n",
+		"missing secret":  strings.ReplaceAll(validYAML, "SIGNING_SECRET", "UNDEFINED"),
+		"fractional chat": strings.ReplaceAll(validYAML, "chat_id: -100123", "chat_id: -100123.5"),
+		"quoted chat":     strings.ReplaceAll(validYAML, "chat_id: -100123", "chat_id: '-100123'"),
+		"invalid topic":   strings.ReplaceAll(validYAML, "topic_id: 12", "topic_id: -1"),
+		"duplicate route": validYAML + `  - name: duplicate
+    source: splitter
+    event: node.up
+    destinations: [{chat_id: -123}]
+`,
+		"duplicate destination": strings.ReplaceAll(validYAML, "[{chat_id: -100123}]", "[{chat_id: -100123}, {chat_id: -100123}]"),
+		"invalid template":      strings.ReplaceAll(validYAML, "event: node.up", "event: node.up\n    template: '{{'"),
+		"unknown source":        strings.ReplaceAll(validYAML, "source: splitter", "source: other"),
+		"bad selector":          strings.ReplaceAll(validYAML, "json_path: detail.event", "json_path: detail..event"),
+		"multidoc":              validYAML + "---\n{}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Decode(strings.NewReader(input), fakeEnv); err == nil {
+				t.Fatal("expected validation failure")
+			}
+		})
+	}
+}
