@@ -16,6 +16,7 @@ import (
 )
 
 const DefaultTemplate = "{{.Source}} / {{.Event}}\nRoute: {{.Route}}\nReceived: {{.Timestamp}}\nRequest: {{.RequestID}}"
+const SourceHeader = "X-Webhook-Source"
 
 type Config struct {
 	HTTP     HTTP              `yaml:"http"`
@@ -219,6 +220,9 @@ func (c *Config) validate(getenv func(string) string) error {
 func (a *Auth) validate(getenv func(string) string) error {
 	if !headerPattern.MatchString(a.Header) || !envPattern.MatchString(a.SecretEnv) {
 		return errors.New("header and secret_env must be valid names")
+	}
+	if strings.EqualFold(a.Header, SourceHeader) {
+		return fmt.Errorf("%s is reserved for source selection", SourceHeader)
 	}
 	a.Secret = getenv(a.SecretEnv)
 	if strings.TrimSpace(a.Secret) == "" {

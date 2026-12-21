@@ -50,9 +50,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	sourceName, ok := strings.CutPrefix(r.URL.Path, "/webhooks/")
-	source, exists := s.cfg.Sources[sourceName]
-	if !ok || !exists {
+	if r.URL.Path != "/webhook" {
 		reply(w, 404, "not_found", "")
 		return
 	}
@@ -60,6 +58,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		reply(w, 405, "method_not_allowed", requestID)
+		return
+	}
+	sourceNames := r.Header.Values(config.SourceHeader)
+	if len(sourceNames) != 1 || strings.TrimSpace(sourceNames[0]) == "" {
+		reply(w, 400, "missing_or_ambiguous_source", requestID)
+		return
+	}
+	sourceName := strings.TrimSpace(sourceNames[0])
+	source, exists := s.cfg.Sources[sourceName]
+	if !exists {
+		reply(w, 404, "unknown_source", requestID)
 		return
 	}
 	if s.closing.Load() {

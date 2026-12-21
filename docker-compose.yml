@@ -1,5 +1,6 @@
 services:
   webhook-bot:
+    image: ${WEBHOOK_BOT_IMAGE:-webhook-bot:local}
     build: .
     env_file: .env
     environment:

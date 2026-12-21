@@ -4,10 +4,9 @@ Telegram-бот на Go для маршрутизации HTTP webhook-ов. О�
 
 ```mermaid
 flowchart LR
-    A["webhook-splitter"] --> H["POST /webhooks/splitter"]
-    B["Другой сервис"] --> I["POST /webhooks/monitoring"]
-    H --> C["Проверка подписи и JSON"]
-    I --> C
+    A["webhook-splitter"] --> H["POST /webhook"]
+    B["Другой сервис"] --> H
+    H --> C["Выбор источника, проверка подписи и JSON"]
     C --> R["Выбор маршрута"]
     R --> T["Шаблон и учет доставок"]
     T --> G["Telegram Bot API"]
@@ -61,7 +60,7 @@ chmod 600 .env
 
 ### Сопоставление событий
 
-Запрос `POST /webhooks/{source}` направляется к одноименному источнику в YAML. Для `event` выберите ровно один способ:
+Все источники отправляют запросы на единый `POST /webhook`. Обязательный заголовок `X-Webhook-Source` указывает имя источника из YAML, например `splitter` или `monitoring`. После выбора источника бот проверяет его подпись или токен. Для `event` выберите ровно один способ:
 
 - `json_path: event` или `json_path: detail.type` — вложенные ключи объекта через точку. Индексы массивов и экранирование точек в именах ключей не поддерживаются.
 - `header: X-Event-Type` — значение HTTP-заголовка.
@@ -95,7 +94,9 @@ ID должны быть целыми числами YAML без кавычек,
 ```yaml
 outputs:
   - name: telegram
-    url: https://hooks.example.com/webhooks/splitter
+    url: https://hooks.example.com/webhook
+    headers:
+      X-Webhook-Source: splitter
     method: POST
     secret: "${SPLITTER_WEBHOOK_SECRET}"
     signature_header: X-Webhook-Signature
@@ -123,7 +124,8 @@ body='{"event":"node.down","node":{"name":"edge-01"},"reason":"Connection timed 
 signature=$(printf '%s' "$body" |
   openssl dgst -sha256 -hmac "$SPLITTER_WEBHOOK_SECRET" -hex |
   awk '{print $NF}')
-curl -i http://127.0.0.1:8080/webhooks/splitter \
+curl -i http://127.0.0.1:8080/webhook \
+  -H 'X-Webhook-Source: splitter' \
   -H 'Content-Type: application/json' \
   -H "X-Webhook-Signature: sha256=$signature" \
   -H 'X-Webhook-Splitter-Delivery: 1234567890abcdef' \
@@ -133,7 +135,8 @@ curl -i http://127.0.0.1:8080/webhooks/splitter \
 Поменяйте событие на `node.up`, пересчитайте подпись и используйте новый ID доставки, чтобы получить сообщение в другой теме.
 
 ```bash
-curl -i http://127.0.0.1:8080/webhooks/monitoring \
+curl -i http://127.0.0.1:8080/webhook \
+  -H 'X-Webhook-Source: monitoring' \
   -H 'Content-Type: application/json' \
   -H "X-Monitor-Secret: $MONITORING_WEBHOOK_SECRET" \
   -H 'X-Event-Type: alert' \
@@ -169,6 +172,34 @@ curl -fsS http://127.0.0.1:8080/ready
 
 Compose публикует порт только на loopback. Установите `WEBHOOK_BOT_PORT` в окружении Compose для изменения порта хоста. В контейнере слушается 8080. При увеличении `http.shutdown_timeout` увеличьте `stop_grace_period` Compose.
 
+#### Запуск готового образа из Docker Hub
+
+При использовании опубликованного релиза укажите в `.env` адрес образа с нужным тегом.
+
+```dotenv
+WEBHOOK_BOT_IMAGE=your-dockerhub-namespace/webhook-bot:v1.0.0
+```
+
+```bash
+docker compose pull webhook-bot
+docker compose run --rm --no-deps --pull never webhook-bot -config /etc/webhook-bot/config.yaml -check
+docker compose up -d --no-build
+```
+
+Для локальной сборки используется образ `webhook-bot:local` по умолчанию.
+
+### Выпуск релиза в Docker Hub
+
+Workflow `.github/workflows/docker-release.yml` автоматически публикует образ для `linux/amd64` и `linux/arm64` при публикации GitHub Release.
+
+1. Создайте репозиторий `webhook-bot` в Docker Hub и токен доступа с правом записи.
+2. В GitHub откройте **Settings → Secrets and variables → Actions**. В разделе **Variables** добавьте `DOCKERHUB_USERNAME` с именем пользователя Docker Hub. Если репозиторий находится в другом namespace (например, в организации), добавьте переменную `DOCKERHUB_NAMESPACE`.
+3. В разделе **Secrets** добавьте `DOCKERHUB_TOKEN` с токеном Docker Hub. Токен хранится только в секрете GitHub Actions.
+4. Опубликуйте GitHub Release с тегом (например, `v1.0.0`) на коммите, содержащем workflow.
+5. Проверьте выполнение **Publish Docker image** на вкладке Actions. Перед публикацией workflow проверит Go-тесты, форматирование, статический анализ и пример конфигурации в собранном контейнере.
+
+Образ получает тег релиза (например, `your-dockerhub-namespace/webhook-bot:v1.0.0`). Стабильный релиз также обновляет `latest`. Для предварительного релиза отметьте **This is a pre-release** в GitHub, чтобы сохранить текущий `latest`. После успешной публикации укажите нужный тег в `WEBHOOK_BOT_IMAGE` и запустите Compose по инструкции выше.
+
 ### HTTPS через reverse proxy
 
 Пример конфигурации Nginx для HTTPS-сервера с действительными сертификатами:
@@ -183,7 +214,7 @@ server {
     client_max_body_size 1m;
     client_body_timeout 10s;
 
-    location /webhooks/ {
+    location = /webhook {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_read_timeout 45s;
@@ -200,7 +231,7 @@ server {
 | HTTP | Значение |
 |---|---|
 | 200 | Telegram подтвердил отправку во все назначения, или их успех уже учтен для того же ID |
-| 400 | Невалидное тело, извлечение события или отсутствующий обязательный ID |
+| 400 | Отсутствующий или неоднозначный источник, невалидное тело, извлечение события или отсутствующий обязательный ID |
 | 401 | Неверная/отсутствующая подпись или токен |
 | 404/405 | Неизвестный путь/источник или метод |
 | 409 | Тот же ID источника использован с другим телом или типом события |

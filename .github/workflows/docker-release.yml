@@ -1,0 +1,98 @@
+name: Publish Docker image
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - name: Check Docker Hub settings
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          missing=0
+          if [[ -z "$DOCKERHUB_USERNAME" ]]; then
+            echo "::error::Set the DOCKERHUB_USERNAME repository variable."
+            missing=1
+          fi
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "::error::Set the DOCKERHUB_TOKEN repository secret to a Docker Hub token with write permission."
+            missing=1
+          fi
+          exit "$missing"
+
+      - name: Check out release
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          go-version-file-latest-patch: true
+          cache-dependency-path: go.sum
+
+      - name: Run Go checks
+        run: |
+          go mod verify
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test -race ./...
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: webhook-bot:test
+
+      - name: Check example configuration in the container
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$PWD/config.example.yaml,target=/etc/webhook-bot/config.yaml,readonly" \
+            -e TELEGRAM_BOT_TOKEN=123:test_token \
+            -e SPLITTER_WEBHOOK_SECRET=test-splitter-secret \
+            -e MONITORING_WEBHOOK_SECRET=test-monitoring-secret \
+            webhook-bot:test -config /etc/webhook-bot/config.yaml -check
+
+      - name: Prepare image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: docker.io/${{ vars.DOCKERHUB_NAMESPACE || env.DOCKERHUB_USERNAME }}/webhook-bot
+          flavor: latest=false
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and publish multi-platform image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

@@ -20,6 +20,7 @@ dedup:
   ttl: 24h
   max_entries: 10000
 
+# POST /webhook with X-Webhook-Source set to the source name below.
 sources:
   splitter:
     auth:

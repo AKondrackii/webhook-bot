@@ -113,7 +113,8 @@ func sign(data []byte) string {
 }
 
 func splitterRequest(body []byte, id string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "/webhooks/splitter", bytes.NewReader(body))
+	r := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body))
+	r.Header.Set(config.SourceHeader, "splitter")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Webhook-Signature", sign(body))
 	r.Header.Set("X-Webhook-Splitter-Delivery", id)
@@ -185,6 +186,11 @@ func TestGzipAndRejections(t *testing.T) {
 		{"auth", func(r *http.Request) { r.Header.Set("X-Webhook-Signature", "sha256=bad") }, 401},
 		{"duplicate auth", func(r *http.Request) { r.Header.Add("X-Webhook-Signature", sign(body)) }, 401},
 		{"method", func(r *http.Request) { r.Method = "GET" }, 405},
+		{"missing source", func(r *http.Request) { r.Header.Del(config.SourceHeader) }, 400},
+		{"duplicate source", func(r *http.Request) { r.Header.Add(config.SourceHeader, "monitor") }, 400},
+		{"unknown source", func(r *http.Request) { r.Header.Set(config.SourceHeader, "unknown") }, 404},
+		{"wrong source credentials", func(r *http.Request) { r.Header.Set(config.SourceHeader, "monitor") }, 401},
+		{"old endpoint", func(r *http.Request) { r.URL.Path = "/webhooks/splitter" }, 404},
 		{"content", func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, 415},
 		{"missing id", func(r *http.Request) { r.Header.Del("X-Webhook-Splitter-Delivery") }, 400},
 		{"wrong encoding", func(r *http.Request) { r.Header.Set("Content-Encoding", "br") }, 415},
@@ -221,7 +227,8 @@ func TestHeaderEventAndAuth(t *testing.T) {
 	}{
 		{"wrong", "alert", 401}, {"monitor-secret", "unknown", 422}, {"monitor-secret", "alert", 200},
 	} {
-		r := httptest.NewRequest("POST", "/webhooks/monitor", strings.NewReader(`{}`))
+		r := httptest.NewRequest("POST", "/webhook", strings.NewReader(`{}`))
+		r.Header.Set(config.SourceHeader, "monitor")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Token", tc.secret)
 		r.Header.Set("X-Event", tc.event)
