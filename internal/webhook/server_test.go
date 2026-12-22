@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -60,8 +61,9 @@ routes:
 `
 
 type sent struct {
-	dest config.Destination
-	text string
+	dest      config.Destination
+	text      string
+	parseMode string
 }
 type fakeSender struct {
 	mu        sync.Mutex
@@ -72,9 +74,9 @@ type fakeSender struct {
 	release   chan struct{}
 }
 
-func (f *fakeSender) Send(ctx context.Context, d config.Destination, text string) error {
+func (f *fakeSender) Send(ctx context.Context, d config.Destination, text, parseMode string) error {
 	f.mu.Lock()
-	f.sent = append(f.sent, sent{d, text})
+	f.sent = append(f.sent, sent{d, text, parseMode})
 	if f.fail == d && f.remaining > 0 {
 		f.remaining--
 		f.mu.Unlock()
@@ -97,13 +99,43 @@ func (f *fakeSender) Send(ctx context.Context, d config.Destination, text string
 
 func makeServer(t *testing.T, sender *fakeSender) *Server {
 	t.Helper()
-	cfg, err := config.Decode(strings.NewReader(testConfig), func(k string) string {
+	return makeServerWithConfig(t, sender, testConfig)
+}
+
+func makeServerWithConfig(t *testing.T, sender *fakeSender, input string) *Server {
+	t.Helper()
+	cfg, err := config.Decode(strings.NewReader(input), func(k string) string {
 		return map[string]string{"TELEGRAM_BOT_TOKEN": "123:dummy", "SPLITTER": "splitter-secret", "MONITOR": "monitor-secret"}[k]
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return New(cfg, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func TestHTMLTemplateAndDate(t *testing.T) {
+	f := &fakeSender{}
+	input := strings.Replace(testConfig, `template: '{{.Payload.detail.description}}'`, `parse_mode: HTML
+    template: '<b>{{.Payload.detail.description}}</b> {{formatDate .Payload.timestamp "Europe/Moscow"}}'`, 1)
+	s := makeServerWithConfig(t, f, input)
+	data := []byte(`{"detail":{"type":"down","description":"<i>text</i> & more"},"timestamp":"2026-12-22T12:34:56.123Z"}`)
+	if w := serve(s, splitterRequest(data, "html")); w.Code != 200 {
+		t.Fatalf("HTML message: %d %s", w.Code, w.Body)
+	}
+	if got := f.sent[0]; got.parseMode != "HTML" || got.text != "<b>&lt;i&gt;text&lt;/i&gt; &amp; more</b> 22.12.2026 15:34:56 MSK" {
+		t.Fatalf("wrong HTML delivery: %+v", got)
+	}
+
+	long := strings.Repeat("<&😀", 20000)
+	data = []byte(fmt.Sprintf(`{"detail":{"type":"down","description":%q},"timestamp":"2026-12-22T12:34:56Z"}`, long))
+	if w := serve(s, splitterRequest(data, "html-long")); w.Code != 200 {
+		t.Fatalf("long HTML message: %d %s", w.Code, w.Body)
+	}
+	got := f.sent[2]
+	plain := html.UnescapeString(got.text)
+	if got.parseMode != "HTML" || !strings.HasPrefix(plain, "<&😀") || !strings.HasSuffix(plain, "[truncated]") || len(utf16.Encode([]rune(plain))) > 4096 || strings.Contains(got.text, "<") {
+		t.Fatal("HTML message was not safely truncated")
+	}
 }
 
 func sign(data []byte) string {

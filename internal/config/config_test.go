@@ -73,6 +73,7 @@ func TestInvalidConfig(t *testing.T) {
 `,
 		"duplicate destination": strings.ReplaceAll(validYAML, "[{chat_id: -100123}]", "[{chat_id: -100123}, {chat_id: -100123}]"),
 		"invalid template":      strings.ReplaceAll(validYAML, "event: node.up", "event: node.up\n    template: '{{'"),
+		"invalid parse mode":    strings.ReplaceAll(validYAML, "event: node.up", "event: node.up\n    parse_mode: MarkdownV2"),
 		"unknown source":        strings.ReplaceAll(validYAML, "source: splitter", "source: other"),
 		"reserved auth header":  strings.ReplaceAll(validYAML, "X-Webhook-Signature", "X-Webhook-Source"),
 		"bad selector":          strings.ReplaceAll(validYAML, "json_path: detail.event", "json_path: detail..event"),

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	htmltemplate "html/template"
 	"io"
 	"net"
 	"os"
@@ -11,11 +12,15 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	_ "time/tzdata"
 
 	"go.yaml.in/yaml/v3"
 )
 
-const DefaultTemplate = "{{.Source}} / {{.Event}}\nRoute: {{.Route}}\nReceived: {{.Timestamp}}\nRequest: {{.RequestID}}"
+const DefaultTemplate = `{{.Source}} / {{.Event}}
+Route: {{.Route}}
+Received: {{formatDate .Timestamp "UTC"}}
+Request: {{.RequestID}}`
 const SourceHeader = "X-Webhook-Source"
 
 type Config struct {
@@ -74,14 +79,15 @@ type Selector struct {
 }
 
 type Route struct {
-	Name         string             `yaml:"name"`
-	Source       string             `yaml:"source"`
-	Event        string             `yaml:"event"`
-	Fallback     bool               `yaml:"fallback"`
-	Enabled      *bool              `yaml:"enabled"`
-	Destinations []Destination      `yaml:"destinations"`
-	Template     string             `yaml:"template"`
-	Compiled     *template.Template `yaml:"-"`
+	Name         string                                     `yaml:"name"`
+	Source       string                                     `yaml:"source"`
+	Event        string                                     `yaml:"event"`
+	Fallback     bool                                       `yaml:"fallback"`
+	Enabled      *bool                                      `yaml:"enabled"`
+	Destinations []Destination                              `yaml:"destinations"`
+	Template     string                                     `yaml:"template"`
+	ParseMode    string                                     `yaml:"parse_mode"`
+	Compiled     interface{ Execute(io.Writer, any) error } `yaml:"-"`
 }
 
 func (r Route) Active() bool { return r.Enabled == nil || *r.Enabled }
@@ -317,11 +323,19 @@ func (c *Config) validateRoutes() error {
 		if len(r.Template) > 16384 {
 			return fmt.Errorf("%s: template too large", where)
 		}
-		compiled, err := template.New(r.Name).Option("missingkey=error").Parse(r.Template)
+		funcs := template.FuncMap{"formatDate": formatDate}
+		var err error
+		switch r.ParseMode = strings.ToUpper(r.ParseMode); r.ParseMode {
+		case "":
+			r.Compiled, err = template.New(r.Name).Funcs(funcs).Option("missingkey=error").Parse(r.Template)
+		case "HTML":
+			r.Compiled, err = htmltemplate.New(r.Name).Funcs(funcs).Option("missingkey=error").Parse(r.Template)
+		default:
+			return fmt.Errorf("%s: parse_mode must be HTML or empty", where)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: template: %w", where, err)
 		}
-		r.Compiled = compiled
 		if r.Active() {
 			key := [2]string{r.Source, r.Event}
 			if matches[key] {
@@ -335,6 +349,18 @@ func (c *Config) validateRoutes() error {
 		return errors.New("at least one enabled route is required")
 	}
 	return nil
+}
+
+func formatDate(timestamp, timezone string) (string, error) {
+	t, err := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil {
+		return "", err
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return "", err
+	}
+	return t.In(location).Format("02.01.2006 15:04:05 MST"), nil
 }
 
 func (c *Config) Route(source, event string) *Route {

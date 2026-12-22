@@ -12,7 +12,7 @@ import (
 )
 
 type Sender interface {
-	Send(context.Context, config.Destination, string) error
+	Send(context.Context, config.Destination, string, string) error
 }
 
 type Update struct {
@@ -85,7 +85,7 @@ func (a Admin) Handle(ctx context.Context, update Update) error {
 	default:
 		return nil
 	}
-	return a.Sender.Send(ctx, config.Destination{ChatID: config.ID(m.Chat.ID), TopicID: config.ID(topic)}, reply)
+	return a.Sender.Send(ctx, config.Destination{ChatID: config.ID(m.Chat.ID), TopicID: config.ID(topic)}, reply, "")
 }
 
 // Poll consumes one stream of message updates. Offsets advance after handling

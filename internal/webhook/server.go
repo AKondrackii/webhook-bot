@@ -198,7 +198,7 @@ func (s *Server) deliver(ctx context.Context, w http.ResponseWriter, route *conf
 			log.Warn("delivery skipped after request deadline")
 			continue
 		}
-		err := s.sender.Send(ctx, dest, message)
+		err := s.sender.Send(ctx, dest, message, route.ParseMode)
 		if err != nil {
 			failed = true
 			var apiErr *telegram.APIError

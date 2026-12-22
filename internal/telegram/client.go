@@ -107,13 +107,14 @@ func retryable(code int) bool { return code == 408 || code == 429 || code >= 500
 type sendRequest struct {
 	config.Destination
 	Text               string `json:"text"`
+	ParseMode          string `json:"parse_mode,omitempty"`
 	LinkPreviewOptions struct {
 		IsDisabled bool `json:"is_disabled"`
 	} `json:"link_preview_options"`
 }
 
-func (c *Client) Send(ctx context.Context, dest config.Destination, text string) error {
-	req := sendRequest{Destination: dest, Text: text}
+func (c *Client) Send(ctx context.Context, dest config.Destination, text, parseMode string) error {
+	req := sendRequest{Destination: dest, Text: text, ParseMode: parseMode}
 	req.LinkPreviewOptions.IsDisabled = true
 	delay := c.settings.InitialDelay
 	for attempt := 1; ; attempt++ {

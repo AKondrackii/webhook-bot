@@ -49,14 +49,15 @@ routes:
     source: splitter
     event: node.down
     enabled: true
+    parse_mode: HTML
     destinations:
       - chat_id: -1000000000001
         topic_id: 11
     template: |
-      🚨 Node unavailable
-      Node: {{.Payload.node.name}}
-      Reason: {{.Payload.reason}}
-      UTC: {{.Timestamp}}
+      <b>🚨 Node unavailable</b>
+      <b>Node:</b> {{.Payload.node.name}}
+      <b>Reason:</b> {{.Payload.reason}}
+      {{formatDate .Timestamp "UTC"}}
 
   - name: node-recovery
     source: splitter
@@ -67,7 +68,7 @@ routes:
         topic_id: 22
     template: |
       ✅ Node recovered: {{.Payload.node.name}}
-      UTC: {{.Timestamp}}
+      {{formatDate .Timestamp "UTC"}}
 
   - name: monitor-alert
     source: monitoring

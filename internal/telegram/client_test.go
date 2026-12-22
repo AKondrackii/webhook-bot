@@ -52,7 +52,7 @@ func TestSendTopicAndRetry(t *testing.T) {
 		}
 		return response(200, `{"ok":true,"result":{"message_id":1}}`), nil
 	})
-	if err := c.Send(context.Background(), config.Destination{ChatID: -100123456789, TopicID: 42}, "<b>*literal*</b>"); err != nil {
+	if err := c.Send(context.Background(), config.Destination{ChatID: -100123456789, TopicID: 42}, "<b>*literal*</b>", ""); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 3 {
@@ -71,10 +71,26 @@ func TestSendNoTopicAndPermanentFailure(t *testing.T) {
 		}
 		return response(403, `{"ok":false,"error_code":403,"description":"private secret"}`), nil
 	})
-	err := c.Send(context.Background(), config.Destination{ChatID: 42}, "test")
+	err := c.Send(context.Background(), config.Destination{ChatID: 42}, "test", "")
 	api, ok := err.(*APIError)
 	if !ok || api.Temporary || calls != 1 || strings.Contains(err.Error(), "private secret") {
 		t.Fatalf("bad permanent error: %v calls=%d", err, calls)
+	}
+}
+
+func TestSendHTML(t *testing.T) {
+	c := mockClient(func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["parse_mode"] != "HTML" || body["text"] != "<b>bold</b>" {
+			t.Fatalf("unexpected payload: %+v", body)
+		}
+		return response(200, `{"ok":true,"result":{"message_id":1}}`), nil
+	})
+	if err := c.Send(context.Background(), config.Destination{ChatID: 42}, "<b>bold</b>", "HTML"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -84,7 +100,7 @@ func TestRetryAfterAboveBoundAndTransportErrors(t *testing.T) {
 		calls++
 		return response(429, `{"ok":false,"error_code":429,"parameters":{"retry_after":60}}`), nil
 	})
-	err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test")
+	err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test", "")
 	api, ok := err.(*APIError)
 	if !ok || api.RetryAfter != time.Minute || !api.Temporary || calls != 1 {
 		t.Fatalf("bad retry-after: %v calls=%d", err, calls)
@@ -94,7 +110,7 @@ func TestRetryAfterAboveBoundAndTransportErrors(t *testing.T) {
 		calls++
 		return nil, fmt.Errorf("private URL %s", r.URL)
 	})
-	err = c.Send(context.Background(), config.Destination{ChatID: 1}, "test")
+	err = c.Send(context.Background(), config.Destination{ChatID: 1}, "test", "")
 	if err == nil || calls != 3 || strings.Contains(err.Error(), "dummy") {
 		t.Fatalf("bad transport retry: %v calls=%d", err, calls)
 	}
@@ -111,7 +127,7 @@ func TestRetryAfterHonored(t *testing.T) {
 	})
 	c.settings.MaxDelay = 2 * time.Second
 	start := time.Now()
-	if err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test"); err != nil {
+	if err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 || time.Since(start) < time.Second {
@@ -125,7 +141,7 @@ func TestMalformedSuccessIsRetried(t *testing.T) {
 		calls++
 		return response(200, `{"ok":true,"result":{}}`), nil
 	})
-	if err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test"); err == nil || calls != 3 {
+	if err := c.Send(context.Background(), config.Destination{ChatID: 1}, "test", ""); err == nil || calls != 3 {
 		t.Fatalf("malformed success was accepted: %v calls=%d", err, calls)
 	}
 }

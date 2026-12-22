@@ -2,7 +2,10 @@ package webhook
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
+	"html"
+	"io"
 	"strings"
 	"unicode/utf16"
 
@@ -21,10 +24,13 @@ type TemplateData struct {
 
 var errOutputLimit = errors.New("template output limit")
 
-type boundedBuffer struct{ buffer bytes.Buffer }
+type boundedBuffer struct {
+	buffer bytes.Buffer
+	limit  int
+}
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	remaining := 16384 - b.buffer.Len()
+	remaining := b.limit - b.buffer.Len()
 	if len(p) > remaining {
 		n, _ := b.buffer.Write(p[:remaining])
 		return n, errOutputLimit
@@ -33,7 +39,11 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func render(route *config.Route, data TemplateData) (string, error) {
-	var buf boundedBuffer
+	buf := boundedBuffer{limit: 16384}
+	if route.ParseMode == "HTML" {
+		// HTML entities take more bytes than the visible text.
+		buf.limit = 65536
+	}
 	err := route.Compiled.Execute(&buf, data)
 	if err != nil && !errors.Is(err, errOutputLimit) {
 		return "", err
@@ -42,7 +52,50 @@ func render(route *config.Route, data TemplateData) (string, error) {
 	if text == "" {
 		return "", errors.New("template rendered empty message")
 	}
-	return truncate(text, errors.Is(err, errOutputLimit)), nil
+	forced := errors.Is(err, errOutputLimit)
+	if route.ParseMode == "HTML" {
+		return truncateHTML(text, forced)
+	}
+	return truncate(text, forced), nil
+}
+
+// Measure the visible text. When the message needs truncating, send the
+// shortened text escaped as HTML so no tag or entity is cut in half.
+func truncateHTML(text string, forced bool) (string, error) {
+	if forced {
+		if start := strings.LastIndex(text, "<"); start > strings.LastIndex(text, ">") {
+			text = text[:start]
+		}
+		if start := strings.LastIndex(text, "&"); start > strings.LastIndex(text, ";") {
+			text = text[:start]
+		}
+	}
+	decoder := xml.NewDecoder(strings.NewReader(text))
+	decoder.Strict = false
+	var visible strings.Builder
+	for {
+		token, err := decoder.RawToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if forced {
+				break
+			}
+			return "", err
+		}
+		if chars, ok := token.(xml.CharData); ok {
+			visible.Write(chars)
+		}
+	}
+	plain := visible.String()
+	if strings.TrimSpace(plain) == "" {
+		return "", errors.New("template rendered empty message")
+	}
+	if !forced && len(utf16.Encode([]rune(plain))) <= 4096 {
+		return text, nil
+	}
+	return html.EscapeString(truncate(plain, true)), nil
 }
 
 // A conservative UTF-16 limit also fits Telegram's Unicode character limit.

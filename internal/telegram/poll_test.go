@@ -14,7 +14,7 @@ type adminSender struct {
 	destinations []config.Destination
 }
 
-func (s *adminSender) Send(_ context.Context, d config.Destination, text string) error {
+func (s *adminSender) Send(_ context.Context, d config.Destination, text, _ string) error {
 	s.messages = append(s.messages, text)
 	s.destinations = append(s.destinations, d)
 	return nil
