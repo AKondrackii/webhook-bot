@@ -348,11 +348,13 @@ func (c *Config) validateRoutes() error {
 			return fmt.Errorf("%s: template: %w", where, err)
 		}
 		if r.Active() {
-			key := [2]string{r.Source, r.Event}
-			if matches[key] {
-				return fmt.Errorf("%s: overlapping enabled route for same source/event or fallback", where)
+			if !strings.Contains(r.Event, "*") {
+				key := [2]string{r.Source, r.Event}
+				if matches[key] {
+					return fmt.Errorf("%s: overlapping enabled route for same source/event or fallback", where)
+				}
+				matches[key] = true
 			}
-			matches[key] = true
 			active++
 		}
 	}
@@ -392,7 +394,7 @@ func formatDate(timestamp, timezone string) (string, error) {
 }
 
 func (c *Config) Route(source, event string) *Route {
-	var fallback *Route
+	var wildcard, fallback *Route
 	for i := range c.Routes {
 		r := &c.Routes[i]
 		if !r.Active() || r.Source != source {
@@ -400,9 +402,39 @@ func (c *Config) Route(source, event string) *Route {
 		}
 		if r.Fallback {
 			fallback = r
+		} else if strings.Contains(r.Event, "*") {
+			if wildcard == nil && matchWildcard(r.Event, event) {
+				wildcard = r
+			}
 		} else if r.Event == event {
 			return r
 		}
 	}
+	if wildcard != nil {
+		return wildcard
+	}
 	return fallback
+}
+
+// matchWildcard matches a whole event using only '*' as a wildcard.
+func matchWildcard(pattern, event string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == event
+	}
+	remaining, ok := strings.CutPrefix(event, parts[0])
+	if !ok {
+		return false
+	}
+	remaining, ok = strings.CutSuffix(remaining, parts[len(parts)-1])
+	if !ok {
+		return false
+	}
+	for _, part := range parts[1 : len(parts)-1] {
+		_, remaining, ok = strings.Cut(remaining, part)
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

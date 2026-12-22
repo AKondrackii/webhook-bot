@@ -4,3 +4,4 @@
 config.yaml
 /webhook-bot
 /bin/
+.DS_Store

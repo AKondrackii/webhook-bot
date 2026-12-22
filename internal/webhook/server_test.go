@@ -273,6 +273,23 @@ func TestHeaderEventAndAuth(t *testing.T) {
 	}
 }
 
+func TestWebhookWildcardRoute(t *testing.T) {
+	f := &fakeSender{}
+	s := makeServerWithConfig(t, f, testConfig+`  - name: system
+    source: splitter
+    event: "system.*"
+    template: '{{.Event}}'
+    destinations: [{chat_id: -100111, topic_id: 789}]
+`)
+	body := []byte(`{"detail":{"type":"system.error"}}`)
+	if w := serve(s, splitterRequest(body, "system-error")); w.Code != 200 {
+		t.Fatalf("wildcard webhook: %d %s", w.Code, w.Body)
+	}
+	if len(f.sent) != 1 || f.sent[0].dest != (config.Destination{ChatID: -100111, TopicID: 789}) || f.sent[0].text != "system.error" {
+		t.Fatalf("wrong wildcard delivery: %+v", f.sent)
+	}
+}
+
 func TestTemplateMissingAndLimit(t *testing.T) {
 	f := &fakeSender{}
 	s := makeServer(t, f)

@@ -59,6 +59,86 @@ func TestDecodeAndRoutePriority(t *testing.T) {
 	}
 }
 
+func TestWildcardRoutePriority(t *testing.T) {
+	input := validYAML + `  - name: disabled
+    source: splitter
+    event: "*"
+    enabled: false
+    destinations: [{chat_id: -100123}]
+  - name: system
+    source: splitter
+    event: "system.*"
+    destinations: [{chat_id: -100123}]
+  - name: errors
+    source: splitter
+    event: "*.error"
+    destinations: [{chat_id: -100123}]
+  - name: duplicate-wildcard
+    source: splitter
+    event: "system.*"
+    destinations: [{chat_id: -100123}]
+  - name: exact
+    source: splitter
+    event: system.error
+    destinations: [{chat_id: -100123}]
+`
+	cfg, err := Decode(strings.NewReader(input), fakeEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		event string
+		want  string
+	}{
+		{"node.up", "up"},
+		{"system.error", "exact"},
+		{"system.disk.error", "system"},
+		{"system.", "system"},
+		{"application.error", "errors"},
+		{"System.info", "fallback"},
+		{"unknown", "fallback"},
+		{"", "fallback"},
+	} {
+		t.Run(tt.event, func(t *testing.T) {
+			route := cfg.Route("splitter", tt.event)
+			if route == nil || route.Name != tt.want {
+				t.Fatalf("route = %+v, want %s", route, tt.want)
+			}
+		})
+	}
+	if cfg.Route("other", "system.disk.error") != nil {
+		t.Fatal("wildcard matched another source")
+	}
+}
+
+func TestWildcardMatching(t *testing.T) {
+	for _, tt := range []struct {
+		pattern string
+		event   string
+		want    bool
+	}{
+		{"*", "", true},
+		{"*", "any/path.event", true},
+		{"system.*", "system.", true},
+		{"system.*", "other.system.info", false},
+		{"*.error", "system.error.extra", false},
+		{"a*b*c", "abc", true},
+		{"a*b*c", "a-middle-b-more-c", true},
+		{"a*b*c", "acb", false},
+		{"a**c", "ac", true},
+		{"*abc*bc", "abc", false},
+		{"literal.[x]?+*", "literal.[x]?+value", true},
+		{"literal.[x]?+*", "literal.xvalue", false},
+		{"система.*", "система.ошибка", true},
+	} {
+		t.Run(tt.pattern+"/"+tt.event, func(t *testing.T) {
+			if got := matchWildcard(tt.pattern, tt.event); got != tt.want {
+				t.Fatalf("matchWildcard(%q, %q) = %t, want %t", tt.pattern, tt.event, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLifecycleConfig(t *testing.T) {
 	input := strings.Replace(validYAML, "  admins: [123]", `  admins: [123]
   lifecycle:
