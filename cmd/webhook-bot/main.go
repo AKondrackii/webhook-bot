@@ -5,11 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -86,6 +88,8 @@ func run(path string, check bool) error {
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
 	log.Info("server started", "listen", listener.Addr().String(), "sources", len(cfg.Sources), "routes", active)
+	defer notifyLifecycle(context.Background(), client, cfg.Telegram.Lifecycle, "🛑 Webhook Bot остановлен", log)
+	notifyLifecycle(ctx, client, cfg.Telegram.Lifecycle, "✅ Webhook Bot запущен", log)
 
 	var serveErr error
 	select {
@@ -110,4 +114,22 @@ func run(path string, check bool) error {
 		return serveErr
 	}
 	return nil
+}
+
+func notifyLifecycle(ctx context.Context, sender telegram.Sender, lifecycle *config.Lifecycle, title string, log *slog.Logger) {
+	if lifecycle == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	text := fmt.Sprintf("<b>%s</b>\n<b>Дата:</b> %s", html.EscapeString(title), html.EscapeString(time.Now().In(lifecycle.Location).Format(config.DateLayout)))
+	var wg sync.WaitGroup
+	for _, destination := range lifecycle.Destinations {
+		wg.Go(func() {
+			if err := sender.Send(ctx, destination, text, "HTML"); err != nil {
+				log.Warn("lifecycle notification failed", "message", title, "chat_id", destination.ChatID, "topic_id", destination.TopicID, "error", err)
+			}
+		})
+	}
+	wg.Wait()
 }

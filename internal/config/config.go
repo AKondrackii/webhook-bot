@@ -22,6 +22,7 @@ Route: {{.Route}}
 Received: {{formatDate .Timestamp "UTC"}}
 Request: {{.RequestID}}`
 const SourceHeader = "X-Webhook-Source"
+const DateLayout = "02.01.2006 15:04:05 MST"
 
 type Config struct {
 	HTTP     HTTP              `yaml:"http"`
@@ -49,6 +50,13 @@ type Telegram struct {
 	MaxAttempts    int           `yaml:"max_attempts"`
 	InitialDelay   time.Duration `yaml:"initial_delay"`
 	MaxDelay       time.Duration `yaml:"max_delay"`
+	Lifecycle      *Lifecycle    `yaml:"lifecycle"`
+}
+
+type Lifecycle struct {
+	Destinations []Destination  `yaml:"destinations"`
+	Timezone     string         `yaml:"timezone"`
+	Location     *time.Location `yaml:"-"`
 }
 
 type Dedup struct {
@@ -187,6 +195,19 @@ func (c *Config) validate(getenv func(string) string) error {
 		}
 		admins[id] = true
 	}
+	if lifecycle := t.Lifecycle; lifecycle != nil {
+		if err := validateDestinations(lifecycle.Destinations); err != nil {
+			return fmt.Errorf("telegram.lifecycle: %w", err)
+		}
+		if lifecycle.Timezone == "" {
+			lifecycle.Timezone = "UTC"
+		}
+		location, err := time.LoadLocation(lifecycle.Timezone)
+		if err != nil {
+			return fmt.Errorf("telegram.lifecycle.timezone: %w", err)
+		}
+		lifecycle.Location = location
+	}
 	switch strings.ToUpper(c.LogLevel) {
 	case "DEBUG", "INFO", "WARN", "ERROR":
 	default:
@@ -304,18 +325,8 @@ func (c *Config) validateRoutes() error {
 		if r.Fallback == (r.Event != "") || len(r.Event) > 256 {
 			return fmt.Errorf("%s: set event (1..256 bytes) or fallback: true", where)
 		}
-		if len(r.Destinations) == 0 || len(r.Destinations) > 32 {
-			return fmt.Errorf("%s: require 1..32 destinations", where)
-		}
-		seen := map[Destination]bool{}
-		for _, d := range r.Destinations {
-			if d.ChatID == 0 || d.ChatID <= -(1<<52) || d.ChatID >= 1<<52 || d.TopicID < 0 || d.TopicID > 2147483647 {
-				return fmt.Errorf("%s: invalid numeric chat_id or topic_id", where)
-			}
-			if seen[d] {
-				return fmt.Errorf("%s: duplicate destination", where)
-			}
-			seen[d] = true
+		if err := validateDestinations(r.Destinations); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
 		}
 		if r.Template == "" {
 			r.Template = DefaultTemplate
@@ -351,6 +362,23 @@ func (c *Config) validateRoutes() error {
 	return nil
 }
 
+func validateDestinations(destinations []Destination) error {
+	if len(destinations) == 0 || len(destinations) > 32 {
+		return errors.New("require 1..32 destinations")
+	}
+	seen := map[Destination]bool{}
+	for _, d := range destinations {
+		if d.ChatID == 0 || d.ChatID <= -(1<<52) || d.ChatID >= 1<<52 || d.TopicID < 0 || d.TopicID > 2147483647 {
+			return errors.New("invalid numeric chat_id or topic_id")
+		}
+		if seen[d] {
+			return errors.New("duplicate destination")
+		}
+		seen[d] = true
+	}
+	return nil
+}
+
 func formatDate(timestamp, timezone string) (string, error) {
 	t, err := time.Parse(time.RFC3339Nano, timestamp)
 	if err != nil {
@@ -360,7 +388,7 @@ func formatDate(timestamp, timezone string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return t.In(location).Format("02.01.2006 15:04:05 MST"), nil
+	return t.In(location).Format(DateLayout), nil
 }
 
 func (c *Config) Route(source, event string) *Route {

@@ -59,6 +59,28 @@ func TestDecodeAndRoutePriority(t *testing.T) {
 	}
 }
 
+func TestLifecycleConfig(t *testing.T) {
+	input := strings.Replace(validYAML, "  admins: [123]", `  admins: [123]
+  lifecycle:
+    timezone: Europe/Moscow
+    destinations: [{chat_id: -100123, topic_id: 12}]`, 1)
+	cfg, err := Decode(strings.NewReader(input), fakeEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lc := cfg.Telegram.Lifecycle; lc == nil || lc.Location.String() != "Europe/Moscow" || lc.Destinations[0].TopicID != 12 {
+		t.Fatalf("unexpected lifecycle configuration: %+v", lc)
+	}
+	for _, invalid := range []string{
+		strings.Replace(input, "Europe/Moscow", "Invalid/Zone", 1),
+		strings.Replace(input, "destinations: [{chat_id: -100123, topic_id: 12}]", "destinations: []", 1),
+	} {
+		if _, err := Decode(strings.NewReader(invalid), fakeEnv); err == nil {
+			t.Fatal("accepted invalid lifecycle configuration")
+		}
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	for name, input := range map[string]string{
 		"unknown field":   validYAML + "bad_field: true\n",

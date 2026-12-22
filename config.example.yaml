@@ -13,6 +13,11 @@ telegram:
   max_attempts: 3
   initial_delay: 500ms
   max_delay: 5s
+  # lifecycle:
+  #   timezone: UTC
+  #   destinations:
+  #     - chat_id: -1000000000001
+  #       topic_id: 33
 
 log_level: INFO
 
